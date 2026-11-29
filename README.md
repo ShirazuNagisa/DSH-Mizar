@@ -103,7 +103,7 @@ npm test               # 102 个测试，几秒内跑完
 1. 先装 AGI Mizar 桌面端；
 2. 升级插件：`dsh plugin --profile desktop add dsh-mizar@0.9.0`；
 3. 重启 DSH；
-4. 在桌面端重新扫码配对。
+4. 手机登录同一个账户，从电脑列表里点这台电脑。
 
 还需要 0.8.x 的话，旧版仍在 npm 上：`npm i dsh-mizar@legacy`（= 0.8.14）。
 它和 0.9.0 不冲突——0.8.x 监听 19390，0.9.0 不监听任何端口。
