@@ -17,8 +17,11 @@ window.__ModuleLoader__.load({
         status: 'idle',
         activity: null,
         frame: null,
+        icon: null,
+        iconBundleId: '',
         stateSeq: 0,
         frameSeq: 0,
+        iconSeq: 0,
       }
       const listeners = new Set()
       return {
@@ -98,6 +101,17 @@ window.__ModuleLoader__.load({
           }
         })
 
+        current.addEventListener('icon', (event) => {
+          const data = parseEvent(event)
+          if (data === null || typeof data.seq !== 'number') return
+          if (data.seq <= store.getSnapshot().iconSeq) return
+          store.update({
+            icon: typeof data.icon === 'string' ? data.icon : null,
+            iconBundleId: typeof data.bundleId === 'string' ? data.bundleId : '',
+            iconSeq: data.seq,
+          })
+        })
+
         current.addEventListener('error', () => {
           current.close()
           if (source === current) source = undefined
@@ -164,6 +178,35 @@ window.__ModuleLoader__.load({
           },
         })
 
+      const appIcon =
+        typeof state.icon === 'string' &&
+        state.icon !== '' &&
+        state.iconBundleId === (state.activity?.appBundleId ?? '')
+          ? state.icon
+          : null
+
+      const iconMark = appIcon === null
+        ? h('svg', {
+          width: 28,
+          height: 28,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: TOKEN.label,
+          strokeWidth: 1.6,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        }, [
+          h('rect', { key: 'screen', x: 3, y: 4.5, width: 18, height: 12, rx: 1.5 }),
+          h('path', { key: 'stand', d: 'M9 20h6M12 16.5V20' }),
+        ])
+        : h('img', {
+          src: appIcon,
+          alt: '',
+          draggable: false,
+          style: { display: 'block', width: 48, height: 48, objectFit: 'contain' },
+        })
+
       return h('div', {
         'data-cua-hud': state.status,
         'data-cua-hud-tool': state.activity?.tool ?? undefined,
@@ -218,20 +261,7 @@ window.__ModuleLoader__.load({
             alignItems: 'center',
             justifyContent: 'center',
           },
-        }, h('svg', {
-          width: 28,
-          height: 28,
-          viewBox: '0 0 24 24',
-          fill: 'none',
-          stroke: TOKEN.label,
-          strokeWidth: 1.6,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          'aria-hidden': true,
-        }, [
-          h('rect', { key: 'screen', x: 3, y: 4.5, width: 18, height: 12, rx: 1.5 }),
-          h('path', { key: 'stand', d: 'M9 20h6M12 16.5V20' }),
-        ])),
+        }, iconMark),
 
         h('div', {
           key: 'badge',

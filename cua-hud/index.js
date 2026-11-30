@@ -29,6 +29,15 @@ const UPSTREAM_TIMEOUT_MS = 1_200
 const ACTIVE_PHASES = new Set(['awaiting_approval', 'running'])
 
 /**
+ * Bundle id → `data:` URI (or `null` for "this app has no icon").
+ *
+ * The icon never changes for the life of a bundle id, so one lookup per app is
+ * enough for the whole process; the string is a few kilobytes and is sent to a
+ * client once instead of on every 250 ms state tick.
+ */
+const iconCache = new Map()
+
+/**
  * Register the live SSE route on the Connection Fetch registry.
  * @param {import('@deepseek-ai/cordis').Context} ctx - Host plugin context.
  */
@@ -85,6 +94,12 @@ function createLiveStream(request, onClose) {
   let settledKey = ''
   let lastSentFrameKey = ''
   let frameAnnounced = false
+  /** Icon of the application the card is showing, and what the client has. */
+  let icon = null
+  let iconKey = ''
+  let sentIconKey = ''
+  let iconPending = ''
+  let lastEndpoint = null
 
   /** Mirrored state sent to the browser; replaced, never mutated in place. */
   let snapshot = { status: 'idle', activity: null, frame: null, frameKey: '' }
@@ -106,6 +121,52 @@ function createLiveStream(request, onClose) {
   const goIdle = () => {
     settledAt = 0
     snapshot = { status: 'idle', activity: null, frame: null, frameKey: '' }
+  }
+
+  /** Ask the desktop for this app's icon once, then remember the answer. */
+  const ensureIcon = (bundleId) => {
+    if (typeof bundleId !== 'string' || bundleId === '') return
+    if (iconCache.has(bundleId)) {
+      if (iconKey !== bundleId) {
+        iconKey = bundleId
+        icon = iconCache.get(bundleId) ?? null
+      }
+      return
+    }
+    if (iconPending !== '') return
+    const endpoint = lastEndpoint
+    if (endpoint === null) return
+    iconPending = bundleId
+    const headers = {}
+    if (endpoint.token !== '') headers.authorization = `Bearer ${endpoint.token}`
+    fetch(
+      `http://127.0.0.1:${endpoint.port}/api/v1/computer-use/icon?bundleId=${encodeURIComponent(bundleId)}`,
+      { headers, signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) },
+    )
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload) => {
+        const uri = typeof payload?.dataUri === 'string' ? payload.dataUri : null
+        iconCache.set(bundleId, uri)
+        if (iconKey === bundleId || iconKey === '') {
+          iconKey = bundleId
+          icon = uri
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => { iconPending = '' })
+  }
+
+  /**
+   * Announce the icon once per bundle id.
+   *
+   * It rides a separate event because the state tick repeats four times a
+   * second and must stay small: the client keeps the icon and only asks again
+   * when the card switches to a different application.
+   */
+  const publishIcon = () => {
+    if (iconKey === '' || iconKey === sentIconKey) return
+    send('icon', { seq: ++seq, bundleId: iconKey, icon })
+    sentIconKey = iconKey
   }
 
   const publishState = () => {
@@ -151,6 +212,7 @@ function createLiveStream(request, onClose) {
         .finally(() => { polling = false })
     }
     publishState()
+    publishIcon()
     publishFrame()
     maybeHeartbeat()
   }
@@ -189,6 +251,7 @@ function createLiveStream(request, onClose) {
       noteFailure()
       return
     }
+    lastEndpoint = endpoint
     const headers = { accept: 'application/json' }
     if (endpoint.token !== '') headers.authorization = `Bearer ${endpoint.token}`
     let payload
@@ -232,6 +295,7 @@ function createLiveStream(request, onClose) {
       settledAt = 0
       settledKey = ''
       snapshot = { ...snapshot, status: 'active', activity }
+      ensureIcon(activity.appBundleId)
     } else if (activity.phase === 'completed' || activity.phase === 'failed') {
       // One hold per finished call. Remembering the key keeps a repeated
       // `completed` poll from re-arming the hold after the card went idle.
