@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "CUA 窗口卡片",
+    "description": "在 DSH Web 界面右下角浮出一张卡片，显示 agent 正在操作的窗口截图；操作结束时卡片淡出。",
+    "detail": "docs/DETAIL.md"
+  }
+}

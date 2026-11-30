@@ -1,0 +1,5 @@
+# Inserts the cua-hud Host row. The rows name lives in the profile's own
+# node_modules once the bundle is installed; this file only composes it.
+- insert:
+    - id: cua-hud
+      name: '@local/cua-hud'

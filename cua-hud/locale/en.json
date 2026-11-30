@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "CUA window HUD",
+    "description": "Floats a card in the lower-right of the DSH Web UI showing the window an agent is operating, and fades it out when the action ends.",
+    "detail": "docs/DETAIL.md"
+  }
+}
