@@ -7,6 +7,35 @@ import { PROOF_META_KEY, type CallProof } from './proof.js'
 
 const BRIDGE_RESULT_LEAK_ERROR = 'dsh-mizar/computer-use: bridge response rejected'
 
+/** Text used when a failure cannot be attributed to a structured bridge error. */
+export const BRIDGE_CALL_FAILED = 'the CUA bridge call failed'
+
+/**
+ * Describe a rejected MCP exchange with the desktop's own structured error.
+ *
+ * Only `error.data` is trusted. The bridge puts `{ code, message }` there and
+ * both strings are produced by the broker or the sidecar, so they never quote
+ * the failing request, the call proof or the endpoint token — while a
+ * transport-layer `error.message` can. Without `data` the caller falls back to
+ * its own generic text, which is what keeps tokens out of model-visible errors.
+ *
+ * @param error - the value thrown by the MCP client.
+ * @returns `CODE: message`, `CODE`, `message`, or an empty string.
+ */
+export function describeMcpError(error: unknown): string {
+  if (typeof error !== 'object' || error === null) return ''
+  const data = (error as { data?: unknown }).data
+  if (typeof data !== 'object' || data === null) return ''
+  const code = (data as { code?: unknown }).code
+  const message = (data as { message?: unknown }).message
+  const codeText = typeof code === 'string' ? code.trim() : ''
+  const messageText = typeof message === 'string' ? message.trim() : ''
+  if (codeText === '' && messageText === '') return ''
+  if (messageText === '') return codeText
+  if (codeText === '') return messageText
+  return `${codeText}: ${messageText}`
+}
+
 /**
  * Reject a response that echoes the endpoint token or call proof material.
  *

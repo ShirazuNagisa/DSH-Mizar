@@ -28,7 +28,11 @@ export interface BridgeOptions {
 /** A call that never reached the bridge because it is closing or gone. */
 export declare class BridgeUnavailableError extends Error {
     readonly name = "BridgeUnavailableError";
-    constructor();
+    /**
+     * @param detail - the bridge's own `code: message`, when the start failed
+     *   after the child answered. Empty keeps the plain sentence.
+     */
+    constructor(detail?: string);
 }
 export declare class Bridge {
     #private;

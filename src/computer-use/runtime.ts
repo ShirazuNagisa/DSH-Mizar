@@ -19,7 +19,7 @@ import { Bridge, BridgeUnavailableError, bridgeKey, withAbort } from './bridge.j
 import { discoverTools } from './discovery.js'
 import { publicToolName } from './naming.js'
 import { PROOF_META_KEY, createCallProof, type CallIdentity, type CallProof } from './proof.js'
-import { guardBridgeResult } from './response.js'
+import { describeMcpError, guardBridgeResult } from './response.js'
 import { resolveConfig, type ManagedConfig } from './config.js'
 import { resolveComputerUseSdk } from './resolver.js'
 import type {
@@ -38,38 +38,12 @@ export class ComputerUseCallError extends Error {
 }
 
 /** Generic text for a call the plugin cannot attribute to a bridge error. */
-const BRIDGE_CALL_FAILED = 'the CUA bridge call failed'
-
-/**
- * Describe a rejected call with the desktop's own structured error.
- *
- * Only `error.data` is trusted. The bridge puts `{ code, message }` there and
- * both strings are produced by the broker or the sidecar, so they never quote
- * the failing request, the call proof or the endpoint token — while a
- * transport-layer `error.message` can. Without `data` the call falls back to
- * the generic text, which is what keeps tokens out of model-visible errors.
- *
- * @param error - the value thrown by the MCP client for one `tools/call`.
- * @returns `CODE: message`, `CODE`, `message`, or the generic fallback.
- */
-export function describeCallFailure(error: unknown): string {
-  if (typeof error !== 'object' || error === null) return BRIDGE_CALL_FAILED
-  const data = (error as { data?: unknown }).data
-  if (typeof data !== 'object' || data === null) return BRIDGE_CALL_FAILED
-  const code = (data as { code?: unknown }).code
-  const message = (data as { message?: unknown }).message
-  const codeText = typeof code === 'string' ? code.trim() : ''
-  const messageText = typeof message === 'string' ? message.trim() : ''
-  if (codeText === '' && messageText === '') return BRIDGE_CALL_FAILED
-  if (messageText === '') return codeText
-  if (codeText === '') return messageText
-  return `${codeText}: ${messageText}`
-}
+export const BRIDGE_CALL_FAILED = 'the CUA bridge call failed'
 
 /**
  * Keep a diagnostic only when it cannot carry call credentials.
  *
- * @param detail - candidate text from {@link describeCallFailure}.
+ * @param detail - candidate text from `describeMcpError`.
  * @param inspected - token and proof of the call, when one was minted.
  * @returns the detail, or the generic fallback when it quotes a secret.
  */
@@ -355,9 +329,20 @@ export class ComputerUseRuntime {
       // token reach the model through an error message. Only the bridge's own
       // structured `{ code, message }` is safe to forward, and even that is
       // re-checked against the live token and proof before it is used.
-      if (error instanceof BridgeUnavailableError) throw error
+      if (error instanceof BridgeUnavailableError) {
+        // The start reason is ours, but the live token is in scope: never let a
+        // message carry it, even if the bridge quoted it back.
+        if (safeCallFailure(error.message, inspection.current) === BRIDGE_CALL_FAILED) {
+          throw new BridgeUnavailableError()
+        }
+        throw error
+      }
       if (error instanceof ComputerUseCallError) throw error
-      const detail = safeCallFailure(describeCallFailure(error), inspection.current)
+      const fallback = describeMcpError(error)
+      const detail = safeCallFailure(
+        fallback === '' ? BRIDGE_CALL_FAILED : fallback,
+        inspection.current,
+      )
       throw new ComputerUseCallError(
         detail === BRIDGE_CALL_FAILED ? BRIDGE_CALL_FAILED : `${BRIDGE_CALL_FAILED} (${detail})`,
       )

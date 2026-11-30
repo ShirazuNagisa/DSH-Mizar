@@ -15,6 +15,7 @@ import type {
   McpTransportLike,
 } from './types.js'
 import { PROOF_META_KEY, type CallProof } from './proof.js'
+import { describeMcpError } from './response.js'
 
 /** Everything one bridge needs to spawn and call. */
 export interface BridgeOptions {
@@ -36,8 +37,16 @@ export interface BridgeOptions {
 export class BridgeUnavailableError extends Error {
   override readonly name = 'BridgeUnavailableError'
 
-  constructor() {
-    super('dsh-mizar/computer-use: bridge is not available')
+  /**
+   * @param detail - the bridge's own `code: message`, when the start failed
+   *   after the child answered. Empty keeps the plain sentence.
+   */
+  constructor(detail = '') {
+    super(
+      detail === ''
+        ? 'dsh-mizar/computer-use: bridge is not available'
+        : `dsh-mizar/computer-use: bridge is not available (${detail})`,
+    )
   }
 }
 
@@ -50,6 +59,8 @@ export class Bridge {
   #closing: Promise<void> | null = null
   #closed = false
   #notified = false
+  /** Why the last start failed, kept because closing aborts the same race. */
+  #startFailure: BridgeUnavailableError | null = null
   readonly #abort = new AbortController()
 
   constructor(options: BridgeOptions) {
@@ -70,6 +81,12 @@ export class Bridge {
     try {
       return await withAbort(connecting, this.#abort.signal)
     } catch (error) {
+      // `close()` aborts this same race with a bare BridgeUnavailableError, so
+      // the reason `#start` recorded is the one worth reporting: without it
+      // "not available (clientId is not enrolled)" degrades to the plain
+      // sentence.
+      if (this.#startFailure !== null) throw this.#startFailure
+      if (error instanceof BridgeUnavailableError) throw error
       if (this.#closed || this.#abort.signal.aborted) throw new BridgeUnavailableError()
       throw error
     }
@@ -185,12 +202,15 @@ export class Bridge {
       this.#client = client
       if (this.#connectingClient === client) this.#connectingClient = null
       return client
-    } catch {
+    } catch (error) {
       // A failed start is a disconnect as far as the pool is concerned: remove
-      // the entry so the next call can make a fresh child.
+      // the entry so the next call can make a fresh child. Carry the bridge's
+      // own reason — "bridge is not available" alone cannot tell a missing
+      // socket from a refused enrollment.
+      this.#startFailure = new BridgeUnavailableError(describeMcpError(error))
       this.#transportClosed()
       await this.close()
-      throw new BridgeUnavailableError()
+      throw this.#startFailure
     }
   }
 

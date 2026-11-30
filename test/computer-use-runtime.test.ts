@@ -81,6 +81,7 @@ class FakeClient {
   static instances: FakeClient[] = []
   static hangBridgeClose = false
   static failBridgeConnect = false
+  static connectError: unknown = null
   static deferBridgeConnect = false
   static releaseBridgeConnect: (() => void) | null = null
   static failCall = false
@@ -106,7 +107,7 @@ class FakeClient {
   connect(transport: FakeTransport): Promise<void> {
     this.transport = transport
     if (FakeClient.failBridgeConnect && this.isBridge()) {
-      return Promise.reject(new Error('spawn failed'))
+      return Promise.reject(FakeClient.connectError ?? new Error('spawn failed'))
     }
     if (FakeClient.deferBridgeConnect && this.isBridge()) {
       return new Promise((resolve) => {
@@ -157,6 +158,7 @@ class FakeClient {
     FakeClient.instances = []
     FakeClient.hangBridgeClose = false
     FakeClient.failBridgeConnect = false
+    FakeClient.connectError = null
     FakeClient.deferBridgeConnect = false
     FakeClient.releaseBridgeConnect = null
     FakeClient.failCall = false
@@ -700,6 +702,29 @@ describe('computer-use runtime', () => {
       expect(text).not.toContain(TOKEN)
       expect(text).not.toContain(PROOF_META_KEY)
       expect(text).not.toContain('session-a')
+    }
+  })
+
+  it('explains why the bridge could not start', async () => {
+    FakeClient.reset()
+    FakeTransport.instances = []
+    const harness = makeHarness()
+    const { deps } = makeDeps()
+    await startComputerUse(harness.ctx, READY, deps)
+    const tool = harness.tools.get('mcp__agi_mizar_computer_use__click')
+
+    FakeClient.failBridgeConnect = true
+    FakeClient.connectError = Object.assign(new Error('request rejected'), {
+      data: { code: 'PROTOCOL_MISMATCH', message: 'initializeClient clientId is not enrolled' },
+    })
+    try {
+      await tool?.execute({}, makeExec())
+      throw new Error('expected a bridge failure')
+    } catch (error) {
+      const text = String(error)
+      expect(text).toContain('bridge is not available')
+      expect(text).toContain('initializeClient clientId is not enrolled')
+      expect(text).not.toContain(TOKEN)
     }
   })
 

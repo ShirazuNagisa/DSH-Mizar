@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CallProof } from '../src/computer-use/proof.js'
 import { PROOF_META_KEY } from '../src/computer-use/proof.js'
-import { guardBridgeResult } from '../src/computer-use/response.js'
+import { describeMcpError, guardBridgeResult } from '../src/computer-use/response.js'
 
 const TOKEN = 'fake-endpoint-token'
 const PROOF: CallProof = {
@@ -70,5 +70,25 @@ describe('computer-use response guard', () => {
     const result = { structuredContent: { [`prefix-${TOKEN}`]: 'value' } }
 
     expect(() => guardBridgeResult(result, TOKEN, PROOF)).toThrow(LEAK_ERROR)
+  })
+})
+
+describe('describeMcpError', () => {
+  it('keeps the bridge code and message', () => {
+    const error = Object.assign(new Error('request rejected'), {
+      data: { code: 'PROTOCOL_MISMATCH', message: 'missing required field stateEpoch' },
+    })
+    expect(describeMcpError(error)).toBe('PROTOCOL_MISMATCH: missing required field stateEpoch')
+  })
+
+  it('answers one field when only one is present', () => {
+    expect(describeMcpError({ data: { code: 'WINDOW_GONE' } })).toBe('WINDOW_GONE')
+    expect(describeMcpError({ data: { message: 'bridge rejected' } })).toBe('bridge rejected')
+  })
+
+  it('answers nothing for a transport error that could quote the request', () => {
+    expect(describeMcpError(new Error('spawn failed: --uds /tmp/x'))).toBe('')
+    expect(describeMcpError(undefined)).toBe('')
+    expect(describeMcpError({ data: null })).toBe('')
   })
 })
