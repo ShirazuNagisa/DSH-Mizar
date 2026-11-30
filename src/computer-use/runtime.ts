@@ -37,6 +37,58 @@ export class ComputerUseCallError extends Error {
   }
 }
 
+/** Generic text for a call the plugin cannot attribute to a bridge error. */
+const BRIDGE_CALL_FAILED = 'the CUA bridge call failed'
+
+/**
+ * Describe a rejected call with the desktop's own structured error.
+ *
+ * Only `error.data` is trusted. The bridge puts `{ code, message }` there and
+ * both strings are produced by the broker or the sidecar, so they never quote
+ * the failing request, the call proof or the endpoint token — while a
+ * transport-layer `error.message` can. Without `data` the call falls back to
+ * the generic text, which is what keeps tokens out of model-visible errors.
+ *
+ * @param error - the value thrown by the MCP client for one `tools/call`.
+ * @returns `CODE: message`, `CODE`, `message`, or the generic fallback.
+ */
+export function describeCallFailure(error: unknown): string {
+  if (typeof error !== 'object' || error === null) return BRIDGE_CALL_FAILED
+  const data = (error as { data?: unknown }).data
+  if (typeof data !== 'object' || data === null) return BRIDGE_CALL_FAILED
+  const code = (data as { code?: unknown }).code
+  const message = (data as { message?: unknown }).message
+  const codeText = typeof code === 'string' ? code.trim() : ''
+  const messageText = typeof message === 'string' ? message.trim() : ''
+  if (codeText === '' && messageText === '') return BRIDGE_CALL_FAILED
+  if (messageText === '') return codeText
+  if (codeText === '') return messageText
+  return `${codeText}: ${messageText}`
+}
+
+/**
+ * Keep a diagnostic only when it cannot carry call credentials.
+ *
+ * @param detail - candidate text from {@link describeCallFailure}.
+ * @param inspected - token and proof of the call, when one was minted.
+ * @returns the detail, or the generic fallback when it quotes a secret.
+ */
+export function safeCallFailure(
+  detail: string,
+  inspected: { readonly token: string; readonly proof: CallProof } | null,
+): string {
+  if (detail === BRIDGE_CALL_FAILED) return detail
+  if (inspected === null) return detail
+  const forbidden = [
+    inspected.token,
+    inspected.proof.mac,
+    inspected.proof.nonce,
+    PROOF_META_KEY,
+  ].filter((value) => value !== '')
+  if (forbidden.some((value) => detail.includes(value))) return BRIDGE_CALL_FAILED
+  return detail
+}
+
 /** The slice of a committed event this runtime reads. */
 interface SessionEventLike {
   readonly type?: unknown
@@ -300,10 +352,15 @@ export class ComputerUseRuntime {
     } catch (error) {
       if (bridge !== null) await this.#discard(bridge)
       // Transport failures can quote the failing request; never let a proof or
-      // token reach the model through an error message.
+      // token reach the model through an error message. Only the bridge's own
+      // structured `{ code, message }` is safe to forward, and even that is
+      // re-checked against the live token and proof before it is used.
       if (error instanceof BridgeUnavailableError) throw error
       if (error instanceof ComputerUseCallError) throw error
-      throw new ComputerUseCallError('the CUA bridge call failed')
+      const detail = safeCallFailure(describeCallFailure(error), inspection.current)
+      throw new ComputerUseCallError(
+        detail === BRIDGE_CALL_FAILED ? BRIDGE_CALL_FAILED : `${BRIDGE_CALL_FAILED} (${detail})`,
+      )
     } finally {
       signal.removeEventListener('abort', onAbort)
       this.#untrackCall(callKey, callAbort)

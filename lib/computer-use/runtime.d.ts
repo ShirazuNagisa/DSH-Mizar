@@ -14,7 +14,7 @@
  * @module dsh-mizar/computer-use/runtime
  */
 import type { Context } from '../dsh.js';
-import { PROOF_META_KEY } from './proof.js';
+import { PROOF_META_KEY, type CallProof } from './proof.js';
 import { type ManagedConfig } from './config.js';
 import type { ComputerUseSdk } from './types.js';
 /** A call that cannot be attributed to a live DSH turn. */
@@ -22,6 +22,30 @@ export declare class ComputerUseCallError extends Error {
     readonly name = "ComputerUseCallError";
     constructor(message: string);
 }
+/**
+ * Describe a rejected call with the desktop's own structured error.
+ *
+ * Only `error.data` is trusted. The bridge puts `{ code, message }` there and
+ * both strings are produced by the broker or the sidecar, so they never quote
+ * the failing request, the call proof or the endpoint token — while a
+ * transport-layer `error.message` can. Without `data` the call falls back to
+ * the generic text, which is what keeps tokens out of model-visible errors.
+ *
+ * @param error - the value thrown by the MCP client for one `tools/call`.
+ * @returns `CODE: message`, `CODE`, `message`, or the generic fallback.
+ */
+export declare function describeCallFailure(error: unknown): string;
+/**
+ * Keep a diagnostic only when it cannot carry call credentials.
+ *
+ * @param detail - candidate text from {@link describeCallFailure}.
+ * @param inspected - token and proof of the call, when one was minted.
+ * @returns the detail, or the generic fallback when it quotes a secret.
+ */
+export declare function safeCallFailure(detail: string, inspected: {
+    readonly token: string;
+    readonly proof: CallProof;
+} | null): string;
 /** Injection seams for tests. */
 export interface ComputerUseDeps {
     /** Defaults to {@link resolveComputerUseSdk}. */

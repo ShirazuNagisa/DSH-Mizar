@@ -84,6 +84,7 @@ class FakeClient {
   static deferBridgeConnect = false
   static releaseBridgeConnect: (() => void) | null = null
   static failCall = false
+  static callError: unknown = null
   static deferCall = false
   static releaseCall: (() => void) | null = null
   static result: unknown = RESULT
@@ -127,6 +128,9 @@ class FakeClient {
 
   callTool(params: Record<string, unknown>, options?: unknown): Promise<unknown> {
     this.calls.push({ params, options })
+    if (FakeClient.callError !== null) {
+      return Promise.reject(FakeClient.callError)
+    }
     if (FakeClient.failCall) {
       return Promise.reject(new Error(`request rejected: ${JSON.stringify(params)}`))
     }
@@ -156,6 +160,7 @@ class FakeClient {
     FakeClient.deferBridgeConnect = false
     FakeClient.releaseBridgeConnect = null
     FakeClient.failCall = false
+    FakeClient.callError = null
     FakeClient.deferCall = false
     FakeClient.releaseCall = null
     FakeClient.result = RESULT
@@ -695,6 +700,53 @@ describe('computer-use runtime', () => {
       expect(text).not.toContain(TOKEN)
       expect(text).not.toContain(PROOF_META_KEY)
       expect(text).not.toContain('session-a')
+    }
+  })
+
+  it('surfaces the bridge structured rejection instead of a generic failure', async () => {
+    FakeClient.reset()
+    FakeTransport.instances = []
+    const harness = makeHarness()
+    const { deps } = makeDeps()
+    await startComputerUse(harness.ctx, READY, deps)
+    const tool = harness.tools.get('mcp__agi_mizar_computer_use__get_app_state')
+
+    FakeClient.callError = Object.assign(new Error('request rejected'), {
+      code: -32010,
+      data: { code: 'PROTOCOL_MISMATCH', message: 'windowId must be a JSON integer' },
+    })
+    try {
+      await tool?.execute({}, makeExec())
+      throw new Error('expected a call failure')
+    } catch (error) {
+      const text = String(error)
+      expect(text).toContain('CUA bridge call failed')
+      expect(text).toContain('PROTOCOL_MISMATCH: windowId must be a JSON integer')
+      expect(text).not.toContain(TOKEN)
+      expect(text).not.toContain(NONCE)
+    }
+  })
+
+  it('drops a structured rejection that quotes the endpoint token', async () => {
+    FakeClient.reset()
+    FakeTransport.instances = []
+    const harness = makeHarness()
+    const { deps } = makeDeps()
+    await startComputerUse(harness.ctx, READY, deps)
+    const tool = harness.tools.get('mcp__agi_mizar_computer_use__get_app_state')
+
+    FakeClient.callError = Object.assign(new Error('request rejected'), {
+      code: -32010,
+      data: { code: 'PROTOCOL_MISMATCH', message: `quoted ${TOKEN}` },
+    })
+    try {
+      await tool?.execute({}, makeExec())
+      throw new Error('expected a call failure')
+    } catch (error) {
+      const text = String(error)
+      expect(text).toContain('CUA bridge call failed')
+      expect(text).not.toContain(TOKEN)
+      expect(text).not.toContain('quoted')
     }
   })
 
