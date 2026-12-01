@@ -24,7 +24,7 @@ const ENDPOINT_FILE = join(homedir(), '.agi-mizar', 'endpoint.json')
 const TICK_MS = 250
 const HEARTBEAT_MS = 15_000
 const RETRY_MS = 2_000
-const HOLD_MS = 3_000
+const HOLD_MS = 60_000
 const UPSTREAM_TIMEOUT_MS = 1_200
 const ACTIVE_PHASES = new Set(['awaiting_approval', 'running'])
 
@@ -90,8 +90,14 @@ function createLiveStream(request, onClose) {
   let lastSuccessAt = 0
   let nextPollAt = 0
   let polling = false
-  let settledAt = 0
-  let settledKey = ''
+  /** When this Session last had desktop activity; the card holds from here. */
+  let lastActivityAt = 0
+  /** Identity of the last phase seen, so a settled call arms the hold once. */
+  let lastPhaseKey = ''
+  /** One entry per window the Session is moving, newest first (max 3). */
+  let stack = []
+  /** The last image sent per window id, so a back card is not re-sent. */
+  const sentStackImages = new Map()
   let lastSentFrameKey = ''
   let frameAnnounced = false
   /** Icon of the application the card is showing, and what the client has. */
@@ -119,7 +125,8 @@ function createLiveStream(request, onClose) {
   }
 
   const goIdle = () => {
-    settledAt = 0
+    lastActivityAt = 0
+    lastPhaseKey = ''
     snapshot = { status: 'idle', activity: null, frame: null, frameKey: '' }
   }
 
@@ -179,21 +186,31 @@ function createLiveStream(request, onClose) {
   }
 
   const publishFrame = () => {
-    if (snapshot.status !== 'active' || snapshot.frame === null) {
+    if (snapshot.status !== 'active' || stack.length === 0) {
       // Tell the client once that the screenshot is gone; the card fades out on
       // the preceding `state` event and must not keep a stale image.
       if (frameAnnounced) {
-        send('frame', { seq: ++seq, changed: true, frame: null })
+        send('frame', { seq: ++seq, changed: true, frames: [] })
         frameAnnounced = false
         lastSentFrameKey = ''
+        sentStackImages.clear()
       }
       return
     }
-    const changed = snapshot.frameKey !== lastSentFrameKey
-    // The image is coalesced: an unchanged screenshot is announced every tick
-    // as metadata only, so a 250 ms tick never re-sends the same JPEG bytes.
-    const frame = changed ? snapshot.frame : withoutImage(snapshot.frame)
-    send('frame', { seq: ++seq, changed, frame })
+    const frames = stack.map((entry) => {
+      const key = `${entry.windowId}:${entry.capturedAtUnixMs ?? 0}:${entry.jpegBase64?.length ?? 0}`
+      const changed = sentStackImages.get(entry.windowId) !== key
+      if (changed) sentStackImages.set(entry.windowId, key)
+      return {
+        windowId: entry.windowId,
+        sessionId: entry.sessionId,
+        capturedAtUnixMs: entry.capturedAtUnixMs ?? 0,
+        changed,
+        ...(changed ? { image: dataUriOf(entry) } : {}),
+      }
+    })
+    const changed = snapshot.frameKey !== lastSentFrameKey || frames.some((entry) => entry.changed)
+    send('frame', { seq: ++seq, changed, frames })
     lastSentFrameKey = snapshot.frameKey
     frameAnnounced = true
   }
@@ -283,51 +300,52 @@ function createLiveStream(request, onClose) {
     if (lastSuccessAt !== 0 && Date.now() - lastSuccessAt > HOLD_MS) goIdle()
   }
 
-  /** Fold one desktop snapshot into the card state machine. */
+  /**
+   * Fold one desktop snapshot into the card state machine.
+   *
+   * The card is a "what this Session is doing right now" surface, not a
+   * per-call popup: once an activity is seen it stays for `HOLD_MS` after the
+   * last one, across the quiet gaps while the model thinks between tool calls.
+   * Hiding on the first idle poll is what made the card blink.
+   */
   function applyPayload(payload) {
     const now = Date.now()
     const activity = normalizeActivity(payload?.activity)
-    if (activity === null) {
-      goIdle()
-      return
-    }
-    if (ACTIVE_PHASES.has(activity.phase)) {
-      settledAt = 0
-      settledKey = ''
-      snapshot = { ...snapshot, status: 'active', activity }
-      ensureIcon(activity.appBundleId)
-    } else if (activity.phase === 'completed' || activity.phase === 'failed') {
-      // One hold per finished call. Remembering the key keeps a repeated
-      // `completed` poll from re-arming the hold after the card went idle.
+    if (activity !== null) {
+      // The desktop keeps publishing the last call after it settled, so a
+      // terminal phase must arm the hold exactly once: re-arming on every poll
+      // is what kept the card on screen forever.
       const key = [
-        activity.identity.sessionId,
-        activity.identity.callId ?? '',
-        activity.identity.turn ?? '',
+        activity.identity?.sessionId ?? '',
+        activity.identity?.callId ?? '',
         activity.phase,
-      ].join(':')
-      if (key !== settledKey) {
-        settledKey = key
-        settledAt = now
+      ].join('|')
+      if (ACTIVE_PHASES.has(activity.phase)) {
+        lastActivityAt = now
+        lastPhaseKey = key
+        snapshot = { ...snapshot, status: 'active', activity }
+        ensureIcon(activity.appBundleId)
+      } else if (activity.phase === 'completed' || activity.phase === 'failed') {
+        if (key !== lastPhaseKey) {
+          lastPhaseKey = key
+          lastActivityAt = now
+        }
+        // Keep the last frame visible during the hold instead of dropping it
+        // the instant the call settles.
+        snapshot = { ...snapshot, status: 'active', activity }
+      } else {
+        snapshot = { ...snapshot, activity }
       }
-      if (settledAt === 0 || now - settledAt >= HOLD_MS) {
-        goIdle()
-        return
-      }
-      // Keep the last frame visible for three seconds after the action ends;
-      // the client treats this as active and fades on the following idle.
-      snapshot = { ...snapshot, status: 'active', activity }
-    } else {
-      goIdle()
-      return
     }
+
+    if (snapshot.status !== 'active') return
 
     let frame = pickFrame(payload?.frames, snapshot.activity)
     if (frame === undefined || frame === null) {
-      // No live preview frame yet: fall back to the pixels the last action
-      // actually returned. One picture per action, same window, same card.
       const still = pickStill(payload?.stills, snapshot.activity)
       if (still !== undefined) frame = still
     }
+    stack = pickStack(payload?.frames, snapshot.activity, frame)
     if (frame === null) {
       snapshot = { ...snapshot, frame: null, frameKey: '' }
     } else if (frame !== undefined) {
@@ -341,7 +359,59 @@ function createLiveStream(request, onClose) {
         snapshot = { ...snapshot, frame, frameKey }
       }
     }
+
+    if (lastActivityAt !== 0 && now - lastActivityAt >= HOLD_MS) goIdle()
   }
+}
+
+/**
+ * The windows this Session is moving, newest first.
+ *
+ * One `SCStream` runs at a time, so the other entries are the last pixels each
+ * window had: the card draws them as the stack behind the front one.
+ *
+ * @param {unknown} frames
+ * @param {{identity: {sessionId: string}, windowId: unknown} | null} activity
+ * @param {{[key: string]: any} | null | undefined} front
+ * @returns {Array<{[key: string]: any}>}
+ */
+function pickStack(frames, activity, front) {
+  const entries = []
+  const seen = new Set()
+  const push = (frame) => {
+    if (typeof frame !== 'object' || frame === null) return
+    if (typeof frame.jpegBase64 !== 'string' || frame.jpegBase64 === '') return
+    const windowId = frame.windowId
+    const key = String(windowId ?? '')
+    if (seen.has(key)) return
+    seen.add(key)
+    entries.push(frame)
+  }
+  if (front !== null && front !== undefined) push(front)
+  if (Array.isArray(frames)) {
+    const sessionId = activity?.identity?.sessionId ?? ''
+    const byWindow = new Map()
+    for (const frame of frames) {
+      if (typeof frame !== 'object' || frame === null) continue
+      if (typeof frame.jpegBase64 !== 'string' || frame.jpegBase64 === '') continue
+      if (sessionId !== '' && frame.sessionId !== sessionId) continue
+      const key = String(frame.windowId ?? '')
+      const previous = byWindow.get(key)
+      if (previous === undefined || (frame.capturedAtUnixMs ?? 0) > (previous.capturedAtUnixMs ?? 0)) {
+        byWindow.set(key, frame)
+      }
+    }
+    ;[...byWindow.values()]
+      .sort((a, b) => (b.capturedAtUnixMs ?? 0) - (a.capturedAtUnixMs ?? 0))
+      .forEach(push)
+  }
+  return entries.slice(0, 3)
+}
+
+/** One frame's pixels as a `data:` URI. */
+function dataUriOf(frame) {
+  const mime = typeof frame.mime === 'string' ? frame.mime : 'image/jpeg'
+  return `data:${mime};base64,${frame.jpegBase64}`
 }
 
 /**

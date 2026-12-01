@@ -11,6 +11,43 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
 
+    /**
+     * The Session whose conversation is currently mounted.
+     *
+     * `shell.overlay` is root-scoped, so the floating card cannot see the
+     * Session by itself; a zero-render entry in the session-scoped composer
+     * dock reports which one is on screen. Without it the card showed up in
+     * every conversation while another Session was driving the desktop.
+     */
+    const presence = {
+      sessionId: '',
+      listeners: new Set(),
+      set(sessionId) {
+        const next = typeof sessionId === 'string' ? sessionId : ''
+        if (next === presence.sessionId) return
+        presence.sessionId = next
+        for (const listener of presence.listeners) listener()
+      },
+      subscribe(listener) {
+        presence.listeners.add(listener)
+        return () => { presence.listeners.delete(listener) }
+      },
+    }
+
+    /** Zero-render dock entry: its only job is to name the visible Session. */
+    function SessionPresence(props) {
+      const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
+      React.useEffect(() => {
+        presence.set(sessionId)
+        return () => {
+          // Only clear when this entry is still the reported one: switching
+          // Sessions mounts the next entry before the previous one unmounts.
+          if (presence.sessionId === sessionId) presence.set('')
+        }
+      }, [sessionId])
+      return null
+    }
+
     /** Local observable handed to the slot renderer through `inject`. */
     function createHudStore() {
       let snapshot = {
@@ -82,6 +119,29 @@ window.__ModuleLoader__.load({
           if (data === null || typeof data.seq !== 'number') return
           const previous = store.getSnapshot()
           if (data.seq <= previous.frameSeq) return
+          if (Array.isArray(data.frames)) {
+            const first = data.frames.find((entry) => typeof entry?.image === 'string')
+            const heldFront = previous.frame
+            const image = typeof first?.image === 'string'
+              ? first.image
+              : heldFront?.jpegBase64
+            if (typeof image !== 'string' || image === '') {
+              store.update({ frame: null, frameSeq: data.seq })
+              return
+            }
+            store.update({
+              frame: {
+                windowId: first?.windowId ?? heldFront?.windowId ?? null,
+                capturedAtUnixMs: first?.capturedAtUnixMs ?? heldFront?.capturedAtUnixMs ?? 0,
+                jpegBase64: image.replace(/^data:[^;]+;base64,/, ''),
+                mime: typeof first?.image === 'string' && first.image.startsWith('data:image/png')
+                  ? 'image/png'
+                  : 'image/jpeg',
+              },
+              frameSeq: data.seq,
+            })
+            return
+          }
           if (data.frame === null || data.frame === undefined) {
             store.update({ frame: null, frameSeq: data.seq })
             return
@@ -137,6 +197,52 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Where the user last dropped the card; `null` keeps the default corner. */
+    const placement = { left: null, top: null }
+
+    /**
+     * Follow the pointer with a deliberate lag.
+     *
+     * The card trails the cursor by a fraction of the remaining distance each
+     * frame instead of being glued to it — the "weighted panel" feel the Codex
+     * preview has, and the reason a drag reads as a move rather than a jump.
+     */
+    function useDragPlacement() {
+      const [position, setPosition] = React.useState(null)
+      const current = React.useRef(null)
+      const goal = React.useRef(null)
+      const running = React.useRef(0)
+
+      const step = React.useCallback(() => {
+        const next = goal.current
+        if (next === null) { running.current = 0; return }
+        const now = current.current
+        if (now === null) {
+          current.current = next
+          setPosition(next)
+          running.current = requestAnimationFrame(step)
+          return
+        }
+        const left = now.left + (next.left - now.left) * 0.22
+        const top = now.top + (next.top - now.top) * 0.22
+        current.current = { left, top }
+        setPosition({ left, top })
+        const settled = Math.abs(next.left - left) < 0.5 && Math.abs(next.top - top) < 0.5
+        running.current = settled ? 0 : requestAnimationFrame(step)
+      }, [])
+
+      const follow = React.useCallback((next) => {
+        goal.current = next
+        if (running.current === 0) running.current = requestAnimationFrame(step)
+      }, [step])
+
+      React.useEffect(() => () => {
+        if (running.current !== 0) cancelAnimationFrame(running.current)
+      }, [])
+
+      return { position, follow, current }
+    }
+
     const TOKEN = {
       bg: 'var(--dsw-alias-bg-layer-1)',
       surface: 'var(--dsw-alias-bg-layer-2)',
@@ -148,8 +254,40 @@ window.__ModuleLoader__.load({
     /** Purely presentational card; all state arrives as a plain value. */
     function HudCard(props) {
       const state = props.state
-      const visible = state.status === 'active'
+      const visible = state.status === 'active' && props.visible
       const [image, setImage] = React.useState(null)
+      const drag = useDragPlacement()
+
+      const onPointerDown = React.useCallback((event) => {
+        if (event.button !== 0) return
+        const rect = event.currentTarget.getBoundingClientRect()
+        const startLeft = drag.current.current?.left ?? rect.left
+        const startTop = drag.current.current?.top ?? rect.top
+        const originX = event.clientX
+        const originY = event.clientY
+        const clamp = (left, top) => ({
+          left: Math.min(Math.max(left, 8), window.innerWidth - rect.width - 8),
+          top: Math.min(Math.max(top, 8), window.innerHeight - rect.height - 8),
+        })
+        drag.follow(clamp(startLeft, startTop))
+        const onMove = (moveEvent) => {
+          drag.follow(clamp(
+            startLeft + (moveEvent.clientX - originX),
+            startTop + (moveEvent.clientY - originY),
+          ))
+        }
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onUp)
+          if (drag.current.current !== null) {
+            placement.left = drag.current.current.left
+            placement.top = drag.current.current.top
+          }
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        event.preventDefault()
+      }, [drag])
 
       React.useEffect(() => {
         if (visible) {
@@ -178,35 +316,6 @@ window.__ModuleLoader__.load({
           },
         })
 
-      const appIcon =
-        typeof state.icon === 'string' &&
-        state.icon !== '' &&
-        state.iconBundleId === (state.activity?.appBundleId ?? '')
-          ? state.icon
-          : null
-
-      const iconMark = appIcon === null
-        ? h('svg', {
-          width: 28,
-          height: 28,
-          viewBox: '0 0 24 24',
-          fill: 'none',
-          stroke: TOKEN.label,
-          strokeWidth: 1.6,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          'aria-hidden': true,
-        }, [
-          h('rect', { key: 'screen', x: 3, y: 4.5, width: 18, height: 12, rx: 1.5 }),
-          h('path', { key: 'stand', d: 'M9 20h6M12 16.5V20' }),
-        ])
-        : h('img', {
-          src: appIcon,
-          alt: '',
-          draggable: false,
-          style: { display: 'block', width: 48, height: 48, objectFit: 'contain' },
-        })
-
       return h('div', {
         'data-cua-hud': state.status,
         'data-cua-hud-tool': state.activity?.tool ?? undefined,
@@ -214,10 +323,15 @@ window.__ModuleLoader__.load({
         title: state.activity?.tool === undefined || state.activity.tool === ''
           ? undefined
           : state.activity.tool,
+        onPointerDown,
         style: {
           position: 'fixed',
-          right: 24,
-          bottom: 112,
+          ...(drag.position ?? placement.left === null
+            ? { right: 24, bottom: 112 }
+            : { left: (drag.position ?? placement).left, top: (drag.position ?? placement).top }),
+          cursor: 'grab',
+          touchAction: 'none',
+          userSelect: 'none',
           width: 177,
           borderRadius: 8,
           overflow: 'hidden',
@@ -242,26 +356,6 @@ window.__ModuleLoader__.load({
           key: 'shot',
           style: { position: 'absolute', inset: 0 },
         }, screenshot),
-
-        h('div', {
-          key: 'icon',
-          style: {
-            position: 'absolute',
-            left: '50%',
-            top: '50%',
-            width: 62,
-            height: 62,
-            marginLeft: -31,
-            marginTop: -31,
-            borderRadius: 14,
-            background: TOKEN.surface,
-            border: `1px solid ${TOKEN.border}`,
-            boxShadow: '0 2px 8px rgba(0,0,0,.18)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          },
-        }, iconMark),
 
         h('div', {
           key: 'badge',
@@ -293,9 +387,23 @@ window.__ModuleLoader__.load({
       ]))
     }
 
+    /** True when the activity belongs to the Session the user is looking at. */
+    function useVisibleSession(state) {
+      const subscribed = React.useSyncExternalStore(
+        React.useCallback((listener) => presence.subscribe(listener), []),
+        React.useCallback(() => presence.sessionId, []),
+        React.useCallback(() => '', []),
+      )
+      const activitySession = state.activity?.identity?.sessionId ?? ''
+      // Before the dock reports a Session (first paint) the card stays hidden:
+      // showing it in the wrong conversation is worse than showing it late.
+      return subscribed !== '' && activitySession === subscribed
+    }
+
     /** Renderer-bound path: `hooks: { hud }` becomes the `useHud` selector prop. */
     function HookCard(props) {
-      return h(HudCard, { state: props.useHud(state => state) })
+      const state = props.useHud(state => state)
+      return h(HudCard, { state, visible: useVisibleSession(state) })
     }
 
     /** Fallback path if a slot renderer ever stops binding `hooks`. */
@@ -304,7 +412,7 @@ window.__ModuleLoader__.load({
         props.hudStore.subscribe,
         props.hudStore.getSnapshot,
       )
-      return h(HudCard, { state })
+      return h(HudCard, { state, visible: useVisibleSession(state) })
     }
 
     function Card(props) {
@@ -319,6 +427,12 @@ window.__ModuleLoader__.load({
         const store = createHudStore()
 
         ctx.effect(() => startLiveSubscription(store), 'cua-hud: live EventSource')
+
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'cua-hud-presence',
+          order: 90,
+        }, SessionPresence))
 
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
