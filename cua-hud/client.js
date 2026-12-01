@@ -261,7 +261,6 @@ window.__ModuleLoader__.load({
       surface: 'var(--dsw-alias-bg-layer-2)',
       border: 'var(--dsw-alias-border-l1)',
       label: 'var(--dsw-alias-label-secondary)',
-      success: 'var(--dsw-alias-state-success-primary)',
     }
 
     /** Purely presentational card; all state arrives as a plain value. */
@@ -354,35 +353,6 @@ window.__ModuleLoader__.load({
               filter: front ? 'none' : 'brightness(.92)',
             },
           }),
-          front
-            ? h('div', {
-              key: 'badge',
-              style: {
-                position: 'absolute',
-                left: '50%',
-                top: '50%',
-                transform: 'translate(17px, 17px)',
-                width: 28,
-                height: 28,
-                borderRadius: '50%',
-                background: TOKEN.success,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 1px 4px rgba(0,0,0,.2)',
-              },
-            }, h('svg', {
-              width: 16,
-              height: 16,
-              viewBox: '0 0 16 16',
-              fill: 'none',
-              stroke: TOKEN.bg,
-              strokeWidth: 2.5,
-              strokeLinecap: 'round',
-              strokeLinejoin: 'round',
-              'aria-hidden': true,
-            }, h('path', { d: 'M3.5 8.5l3 3 6-7' })))
-            : null,
         ])
       })
 
