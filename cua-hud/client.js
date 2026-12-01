@@ -54,6 +54,7 @@ window.__ModuleLoader__.load({
         status: 'idle',
         activity: null,
         frame: null,
+        frames: [],
         icon: null,
         iconBundleId: '',
         stateSeq: 0,
@@ -107,6 +108,7 @@ window.__ModuleLoader__.load({
           store.update({
             status: active ? 'active' : 'idle',
             activity: active ? data.activity ?? null : null,
+            frames: active ? store.getSnapshot().frames : [],
             // Drop the image at idle; the card keeps its own copy long enough
             // to finish the 150 ms fade.
             frame: active ? store.getSnapshot().frame : null,
@@ -120,24 +122,35 @@ window.__ModuleLoader__.load({
           const previous = store.getSnapshot()
           if (data.seq <= previous.frameSeq) return
           if (Array.isArray(data.frames)) {
-            const first = data.frames.find((entry) => typeof entry?.image === 'string')
-            const heldFront = previous.frame
-            const image = typeof first?.image === 'string'
-              ? first.image
-              : heldFront?.jpegBase64
-            if (typeof image !== 'string' || image === '') {
-              store.update({ frame: null, frameSeq: data.seq })
-              return
+            // One entry per window, newest first. An entry without an image
+            // means "this window's pixels did not change", so the copy we
+            // already hold stays.
+            const held = new Map(previous.frames.map((frame) => [String(frame.windowId), frame]))
+            const frames = []
+            for (const entry of data.frames) {
+              if (typeof entry !== 'object' || entry === null) continue
+              const key = String(entry.windowId)
+              const image = typeof entry.image === 'string'
+                ? entry.image
+                : held.get(key)?.image
+              if (typeof image !== 'string' || image === '') continue
+              frames.push({
+                windowId: entry.windowId,
+                capturedAtUnixMs: entry.capturedAtUnixMs ?? 0,
+                image,
+              })
             }
+            const front = frames[0]
             store.update({
-              frame: {
-                windowId: first?.windowId ?? heldFront?.windowId ?? null,
-                capturedAtUnixMs: first?.capturedAtUnixMs ?? heldFront?.capturedAtUnixMs ?? 0,
-                jpegBase64: image.replace(/^data:[^;]+;base64,/, ''),
-                mime: typeof first?.image === 'string' && first.image.startsWith('data:image/png')
-                  ? 'image/png'
-                  : 'image/jpeg',
-              },
+              frames,
+              frame: front === undefined
+                ? null
+                : {
+                  windowId: front.windowId,
+                  capturedAtUnixMs: front.capturedAtUnixMs,
+                  jpegBase64: front.image.replace(/^data:[^;]+;base64,/, ''),
+                  mime: front.image.startsWith('data:image/png') ? 'image/png' : 'image/jpeg',
+                },
               frameSeq: data.seq,
             })
             return
@@ -255,8 +268,8 @@ window.__ModuleLoader__.load({
     function HudCard(props) {
       const state = props.state
       const visible = state.status === 'active' && props.visible
-      const [image, setImage] = React.useState(null)
       const drag = useDragPlacement()
+      const [held, setHeld] = React.useState([])
 
       const onPointerDown = React.useCallback((event) => {
         if (event.button !== 0) return
@@ -291,100 +304,120 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (visible) {
-          if (state.frame !== null && typeof state.frame.jpegBase64 === 'string') {
-            setImage(state.frame)
+          if (state.frames.length > 0) {
+            setHeld(state.frames)
+          } else if (state.frame !== null && typeof state.frame.jpegBase64 === 'string') {
+            setHeld([{
+              windowId: state.frame.windowId ?? null,
+              image: `data:${state.frame.mime ?? 'image/jpeg'};base64,${state.frame.jpegBase64}`,
+            }])
           }
           return undefined
         }
         // Keep the last screenshot through the fade, then release the base64.
-        const timer = setTimeout(() => { setImage(null) }, 180)
+        const timer = setTimeout(() => { setHeld([]) }, 180)
         return () => { clearTimeout(timer) }
-      }, [visible, state.frame])
+      }, [visible, state.frames, state.frame])
 
-      const screenshot = image === null
-        ? null
-        : h('img', {
-          src: `data:${image.mime ?? 'image/jpeg'};base64,${image.jpegBase64}`,
-          alt: '',
-          draggable: false,
+      // Front card first; the ones behind it stay peeking out of the top-left,
+      // the way the Codex preview stacks two windows.
+      const cards = held.slice(0, 3).map((card, index) => {
+        const front = index === 0
+        return h('div', {
+          key: `card-${String(card.windowId ?? index)}-${index}`,
           style: {
-            display: 'block',
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            objectPosition: 'center',
+            position: 'absolute',
+            right: index * 12,
+            bottom: index * 12,
+            width: 177,
+            height: 112,
+            borderRadius: 8,
+            overflow: 'hidden',
+            background: TOKEN.bg,
+            border: `1px solid ${TOKEN.border}`,
+            boxShadow: front ? '0 5px 20px rgba(0,0,0,.16)' : '0 2px 10px rgba(0,0,0,.10)',
+            opacity: front ? 1 : 0.95,
+            zIndex: 10 - index,
           },
-        })
+        }, [
+          h('img', {
+            key: 'shot',
+            src: card.image,
+            alt: '',
+            draggable: false,
+            style: {
+              display: 'block',
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              objectPosition: 'center',
+              filter: front ? 'none' : 'brightness(.92)',
+            },
+          }),
+          front
+            ? h('div', {
+              key: 'badge',
+              style: {
+                position: 'absolute',
+                left: '50%',
+                top: '50%',
+                transform: 'translate(17px, 17px)',
+                width: 28,
+                height: 28,
+                borderRadius: '50%',
+                background: TOKEN.success,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 1px 4px rgba(0,0,0,.2)',
+              },
+            }, h('svg', {
+              width: 16,
+              height: 16,
+              viewBox: '0 0 16 16',
+              fill: 'none',
+              stroke: TOKEN.bg,
+              strokeWidth: 2.5,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+              'aria-hidden': true,
+            }, h('path', { d: 'M3.5 8.5l3 3 6-7' })))
+            : null,
+        ])
+      })
+
+      const stackDepth = Math.max(0, held.length - 1)
+      // `drag.position` is an object once dragging starts, so it cannot be
+      // compared with `=== null` inline: pick the placed point first.
+      const placed = drag.position ?? (placement.left === null ? null : placement)
 
       return h('div', {
         'data-cua-hud': state.status,
         'data-cua-hud-tool': state.activity?.tool ?? undefined,
+        'data-cua-hud-windows': held.length,
         'aria-hidden': visible ? undefined : 'true',
         title: state.activity?.tool === undefined || state.activity.tool === ''
-          ? undefined
+          ? '拖动可移动'
           : state.activity.tool,
         onPointerDown,
         style: {
           position: 'fixed',
-          ...(drag.position ?? placement.left === null
+          ...(placed === null
             ? { right: 24, bottom: 112 }
-            : { left: (drag.position ?? placement).left, top: (drag.position ?? placement).top }),
+            : { left: placed.left, top: placed.top }),
+          width: 177 + stackDepth * 12,
+          height: 112 + stackDepth * 12,
           cursor: 'grab',
           touchAction: 'none',
           userSelect: 'none',
-          width: 177,
-          borderRadius: 8,
-          overflow: 'hidden',
-          background: TOKEN.bg,
-          border: `1px solid ${TOKEN.border}`,
-          boxShadow: '0 5px 20px rgba(0,0,0,.14)',
           opacity: visible ? 1 : 0,
           transition: 'opacity 150ms ease',
           pointerEvents: visible ? 'auto' : 'none',
           zIndex: 60,
         },
       }, h('div', {
-        style: {
-          position: 'relative',
-          width: '100%',
-          height: 112,
-          overflow: 'hidden',
-          background: TOKEN.surface,
-        },
-      }, [
-        h('div', {
-          key: 'shot',
-          style: { position: 'absolute', inset: 0 },
-        }, screenshot),
-
-        h('div', {
-          key: 'badge',
-          style: {
-            position: 'absolute',
-            left: '50%',
-            top: '50%',
-            transform: 'translate(17px, 17px)',
-            width: 28,
-            height: 28,
-            borderRadius: '50%',
-            background: TOKEN.success,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: '0 1px 4px rgba(0,0,0,.2)',
-          },
-        }, h('svg', {
-          width: 16,
-          height: 16,
-          viewBox: '0 0 16 16',
-          fill: 'none',
-          stroke: TOKEN.bg,
-          strokeWidth: 2.5,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          'aria-hidden': true,
-        }, h('path', { d: 'M3.5 8.5l3 3 6-7' }))),
-      ]))
+        style: { position: 'relative', width: '100%', height: '100%' },
+      }, cards))
     }
 
     /** True when the activity belongs to the Session the user is looking at. */
