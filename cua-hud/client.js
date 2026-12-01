@@ -108,6 +108,7 @@ window.__ModuleLoader__.load({
           store.update({
             status: active ? 'active' : 'idle',
             activity: active ? data.activity ?? null : null,
+            activityAtUnixMs: typeof data.activityAtUnixMs === 'number' ? data.activityAtUnixMs : 0,
             frames: active ? store.getSnapshot().frames : [],
             // Drop the image at idle; the card keeps its own copy long enough
             // to finish the 150 ms fade.
@@ -263,10 +264,32 @@ window.__ModuleLoader__.load({
       label: 'var(--dsw-alias-label-secondary)',
     }
 
+    /** How long the card survives without any fresh activity. */
+    const IDLE_HIDE_MS = 60_000
+
+    /**
+     * Hide the card when nothing has happened for a minute.
+     *
+     * The deadline comes from the Host's `activityAtUnixMs` stamp rather than
+     * from this component's own memory: the overlay entry can remount between
+     * ticks, and a ref-based timer would then restart for ever and the card
+     * would never leave the screen.
+     */
+    function useIdleWatchdog(state) {
+      const [now, setNow] = React.useState(() => Date.now())
+      React.useEffect(() => {
+        const timer = setInterval(() => setNow(Date.now()), 1000)
+        return () => { clearInterval(timer) }
+      }, [])
+      const startedAt = typeof state.activityAtUnixMs === 'number' ? state.activityAtUnixMs : 0
+      return startedAt !== 0 && now - startedAt >= IDLE_HIDE_MS
+    }
+
     /** Purely presentational card; all state arrives as a plain value. */
     function HudCard(props) {
       const state = props.state
-      const visible = state.status === 'active' && props.visible
+      const expired = useIdleWatchdog(state)
+      const visible = state.status === 'active' && props.visible && !expired
       const drag = useDragPlacement()
       const [held, setHeld] = React.useState([])
 

@@ -181,6 +181,9 @@ function createLiveStream(request, onClose) {
       seq: ++seq,
       status: snapshot.status,
       activity: snapshot.activity,
+      // The client hides the card from this stamp, so its lifetime does not
+      // depend on this state machine being correct.
+      activityAtUnixMs: lastActivityAt,
       atUnixMs: Date.now(),
     })
   }
@@ -330,9 +333,17 @@ function createLiveStream(request, onClose) {
           lastPhaseKey = key
           lastActivityAt = now
         }
-        // Keep the last frame visible during the hold instead of dropping it
-        // the instant the call settles.
-        snapshot = { ...snapshot, status: 'active', activity }
+        // The desktop keeps republishing a settled call. Re-asserting `active`
+        // here re-opened the card on every poll after the hold expired, which
+        // is why it never went away; only a call still inside its hold may
+        // keep the card up.
+        if (now - lastActivityAt < HOLD_MS) {
+          snapshot = { ...snapshot, status: 'active', activity }
+        } else {
+          snapshot = { ...snapshot, activity }
+          if (snapshot.status === 'active') goIdle()
+          return
+        }
       } else {
         snapshot = { ...snapshot, activity }
       }
