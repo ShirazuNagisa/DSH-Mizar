@@ -48,6 +48,14 @@ export declare class Bridge {
      */
     call(rawTool: string, args: Record<string, unknown>, prepareProof: () => Promise<CallProof>, signal: AbortSignal, timeoutMs: number, toolDefinition: DiscoveredTool): Promise<unknown>;
     /**
+     * Tell the bridge the turn is over before its child is closed.
+     *
+     * The bridge's own `turn_ended` route marks the Node runtime idle and lets the
+     * 300 s reaper reclaim it. Not every bridge has started a JS runtime yet, so
+     * a bridge that was never connected is a no-op rather than an error.
+     */
+    turnEnded(payload: Record<string, unknown>, timeoutMs?: number): Promise<void>;
+    /**
      * Close the client and transport. Bounded and idempotent.
      */
     close(): Promise<void>;

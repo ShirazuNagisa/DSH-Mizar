@@ -220,7 +220,7 @@ export class ComputerUseRuntime {
           if (turn > previous) this.#endedTurns.set(session, turn)
         }
         this.#abortCalls(sessionId, turn)
-        void this.#closeTurn(sessionId, turn)
+        void this.#closeTurn(sessionId, turn, 'turn_end')
       }) as never,
     )
     this.#offSessionDisposed = this.#ctx.on(
@@ -230,7 +230,7 @@ export class ComputerUseRuntime {
         if (typeof sessionId !== 'string' || sessionId === '') return
         this.#disposedSessions.add(session)
         this.#abortCalls(sessionId)
-        void this.#closeTurn(sessionId, undefined)
+        void this.#closeTurn(sessionId, undefined, 'session_disposed')
       }) as never,
     )
   }
@@ -412,8 +412,19 @@ export class ComputerUseRuntime {
     await bridge.close()
   }
 
-  /** Close the bridge for one durable `turn/end`, or all turns for the session. */
-  async #closeTurn(sessionId: string, turn: number | undefined): Promise<void> {
+  /**
+   * Close the bridge for one durable `turn/end`, or all turns for the session.
+   *
+   * The bridge hears about the turn first (`turn_ended`), so its Node runtime
+   * can mark itself idle and let the 300 s reaper reclaim it. Closing the child
+   * afterwards is this adapter's own cleanup: the pool is keyed by turn, and a
+   * child with no future turn would otherwise stay alive for the process.
+   */
+  async #closeTurn(
+    sessionId: string,
+    turn: number | undefined,
+    hookEventName: string,
+  ): Promise<void> {
     const prefix = `${sessionId}\u0000`
     const matches: Bridge[] = []
     for (const [key, bridge] of this.#bridges) {
@@ -421,7 +432,16 @@ export class ComputerUseRuntime {
       if (turn !== undefined && key !== bridgeKey(sessionId, turn)) continue
       matches.push(bridge)
     }
-    await Promise.allSettled(matches.map((bridge) => this.#discard(bridge)))
+    await Promise.allSettled(
+      matches.map(async (bridge) => {
+        await bridge.turnEnded({
+          hookEventName,
+          sessionId,
+          ...(turn === undefined ? {} : { turnId: String(turn) }),
+        })
+        await this.#discard(bridge)
+      }),
+    )
   }
 
   #disposeTools(): void {

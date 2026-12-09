@@ -527,6 +527,12 @@ describe('computer-use runtime', () => {
     harness.emit('session/event', SESSION, { type: 'turn/end', data: { turn: 3 } })
     await waitUntil(() => bridge.closed)
     expect(bridge.transport?.closed).toBe(true)
+    const turnEnded = bridge.calls.find((call) => call.params.name === 'turn_ended')
+    expect(turnEnded?.params.arguments).toMatchObject({
+      hookEventName: 'turn_end',
+      sessionId: SESSION.id,
+      turnId: '3',
+    })
 
     // The disposed turn cannot mint a new child.
     await expect(tool?.execute({}, makeExec('call-2', 'root-2'))).rejects.toThrow(

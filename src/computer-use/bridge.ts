@@ -135,6 +135,29 @@ export class Bridge {
   }
 
   /**
+   * Tell the bridge the turn is over before its child is closed.
+   *
+   * The bridge's own `turn_ended` route marks the Node runtime idle and lets the
+   * 300 s reaper reclaim it. Not every bridge has started a JS runtime yet, so
+   * a bridge that was never connected is a no-op rather than an error.
+   */
+  async turnEnded(payload: Record<string, unknown>, timeoutMs = 1500): Promise<void> {
+    if (this.#closed) return
+    const client = this.#client
+    if (client === null) return
+    try {
+      await withTimeout(
+        Promise.resolve(client.callTool({ name: 'turn_ended', arguments: payload })),
+        timeoutMs,
+        'turn_ended timed out',
+      )
+    } catch {
+      // A bridge that is closing, or an older one without the tool, is not a
+      // reason to keep this turn alive.
+    }
+  }
+
+  /**
    * Close the client and transport. Bounded and idempotent.
    */
   close(): Promise<void> {
