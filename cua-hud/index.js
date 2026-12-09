@@ -24,7 +24,7 @@ const ENDPOINT_FILE = join(homedir(), '.agi-mizar', 'endpoint.json')
 const TICK_MS = 250
 const HEARTBEAT_MS = 15_000
 const RETRY_MS = 2_000
-const HOLD_MS = 60_000
+const HOLD_MS = 5_000
 const UPSTREAM_TIMEOUT_MS = 1_200
 const ACTIVE_PHASES = new Set(['awaiting_approval', 'running'])
 
@@ -500,10 +500,12 @@ function pickFrame(frames, activity) {
 function pickStill(stills, activity) {
   if (!Array.isArray(stills) || stills.length === 0) return undefined
   const sessionId = activity?.identity?.sessionId ?? ''
+  const windowId = activity?.windowId
   const usable = stills.filter((still) => {
     if (typeof still !== 'object' || still === null) return false
     if (typeof still.pngBase64 !== 'string' || still.pngBase64 === '') return false
     if (sessionId !== '' && still.sessionId !== sessionId) return false
+    if (windowId !== undefined && windowId !== null && still.windowId !== windowId) return false
     return true
   })
   if (usable.length === 0) return undefined
