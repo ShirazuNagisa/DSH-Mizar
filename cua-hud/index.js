@@ -208,6 +208,9 @@ function createLiveStream(request, onClose) {
         windowId: entry.windowId,
         sessionId: entry.sessionId,
         capturedAtUnixMs: entry.capturedAtUnixMs ?? 0,
+        width: entry.width,
+        height: entry.height,
+        scale: entry.scale,
         changed,
         ...(changed ? { image: dataUriOf(entry) } : {}),
       }

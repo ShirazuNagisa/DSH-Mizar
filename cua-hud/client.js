@@ -138,6 +138,9 @@ window.__ModuleLoader__.load({
               frames.push({
                 windowId: entry.windowId,
                 capturedAtUnixMs: entry.capturedAtUnixMs ?? 0,
+                width: entry.width ?? held.get(key)?.width,
+                height: entry.height ?? held.get(key)?.height,
+                scale: entry.scale ?? held.get(key)?.scale,
                 image,
               })
             }
@@ -285,6 +288,29 @@ window.__ModuleLoader__.load({
       return startedAt !== 0 && now - startedAt >= IDLE_HIDE_MS
     }
 
+    /** Default card box: a normal window fills it; odd shapes letterbox inside. */
+    const CARD_BOX = { width: 177, height: 112 }
+
+    /**
+     * Fit a captured window into the default card box without cropping.
+     *
+     * Codex keeps the window's own aspect ratio and scales it down; a tall
+     * calculator becomes a narrow vertical card instead of a cropped 177x112
+     * rectangle. Frames without dimensions keep the default box.
+     */
+    function cardSizeOf(frame) {
+      const width = Number(frame?.width)
+      const height = Number(frame?.height)
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+        return CARD_BOX
+      }
+      const scale = Math.min(CARD_BOX.width / width, CARD_BOX.height / height)
+      return {
+        width: Math.max(1, Math.round(width * scale)),
+        height: Math.max(1, Math.round(height * scale)),
+      }
+    }
+
     /** Purely presentational card; all state arrives as a plain value. */
     function HudCard(props) {
       const state = props.state
@@ -331,6 +357,9 @@ window.__ModuleLoader__.load({
           } else if (state.frame !== null && typeof state.frame.jpegBase64 === 'string') {
             setHeld([{
               windowId: state.frame.windowId ?? null,
+              width: state.frame.width,
+              height: state.frame.height,
+              scale: state.frame.scale,
               image: `data:${state.frame.mime ?? 'image/jpeg'};base64,${state.frame.jpegBase64}`,
             }])
           }
@@ -345,14 +374,15 @@ window.__ModuleLoader__.load({
       // the way the Codex preview stacks two windows.
       const cards = held.slice(0, 3).map((card, index) => {
         const front = index === 0
+        const size = cardSizeOf(card)
         return h('div', {
           key: `card-${String(card.windowId ?? index)}-${index}`,
           style: {
             position: 'absolute',
             right: index * 12,
             bottom: index * 12,
-            width: 177,
-            height: 112,
+            width: size.width,
+            height: size.height,
             borderRadius: 8,
             overflow: 'hidden',
             background: TOKEN.bg,
@@ -371,7 +401,7 @@ window.__ModuleLoader__.load({
               display: 'block',
               width: '100%',
               height: '100%',
-              objectFit: 'cover',
+              objectFit: 'contain',
               objectPosition: 'center',
               filter: front ? 'none' : 'brightness(.92)',
             },
@@ -379,6 +409,7 @@ window.__ModuleLoader__.load({
         ])
       })
 
+      const frontSize = cardSizeOf(held[0])
       const stackDepth = Math.max(0, held.length - 1)
       // `drag.position` is an object once dragging starts, so it cannot be
       // compared with `=== null` inline: pick the placed point first.
@@ -398,8 +429,8 @@ window.__ModuleLoader__.load({
           ...(placed === null
             ? { right: 24, bottom: 112 }
             : { left: placed.left, top: placed.top }),
-          width: 177 + stackDepth * 12,
-          height: 112 + stackDepth * 12,
+          width: frontSize.width + stackDepth * 12,
+          height: frontSize.height + stackDepth * 12,
           cursor: 'grab',
           touchAction: 'none',
           userSelect: 'none',
