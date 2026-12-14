@@ -28,7 +28,7 @@
 
 ## 安装
 
-需要 DSH 0.2.1-rc.2、Node ≥ 22，以及**已经装好的 AGI Mizar 桌面端**。
+需要 DSH 0.3.0-rc.2、Node ≥ 22，以及**已经装好的 AGI Mizar 桌面端**。
 
 ```sh
 dsh plugin --profile desktop add dsh-mizar@0.9.0
@@ -90,7 +90,7 @@ stdout 丢掉，那个文件是它唯一能说"我为什么没起来"的地方�
 npm install
 npm run build          # 编译到 lib/（lib/ 是提交进仓库的产物）
 npm run typecheck
-npm test               # 102 个测试，几秒内跑完
+npm test               # 163 个测试，几秒内跑完
 ```
 
 没有桌面端也能联调：`npm run fake-desktop` 会写一个真的 endpoint 文件、起一个 WebSocket 服务端、
