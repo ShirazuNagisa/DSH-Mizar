@@ -1,4 +1,4 @@
-# dsh-mizar 0.9.0 — AGI Mizar 的 DSH 侧插件
+# dsh-mizar 0.9.4 — AGI Mizar 的 DSH 侧插件
 
 **这是一个辅助插件。单独安装它没有任何作用。**
 
@@ -31,7 +31,7 @@
 需要 DSH 0.3.0-rc.2、Node ≥ 22，以及**已经装好的 AGI Mizar 桌面端**。
 
 ```sh
-dsh plugin --profile desktop add dsh-mizar@0.9.0
+dsh plugin --profile desktop add dsh-mizar@0.9.4
 ```
 
 装完**重启 DSH**——插件只在启动时加载。
@@ -101,7 +101,7 @@ npm test               # 163 个测试，几秒内跑完
 **这是破坏性版本。** 升级后手机无法再直连这台 DSH，旧的配对记录全部失效（`hostId` 换到了桌面端）。
 
 1. 先装 AGI Mizar 桌面端；
-2. 升级插件：`dsh plugin --profile desktop add dsh-mizar@0.9.0`；
+2. 升级插件：`dsh plugin --profile desktop add dsh-mizar@0.9.4`；
 3. 重启 DSH；
 4. 手机登录同一个账户，从电脑列表里点这台电脑。
 
