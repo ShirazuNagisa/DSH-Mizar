@@ -86,7 +86,7 @@ jobs:
           fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n')
           const index = fs.readFileSync('src/index.ts', 'utf8')
           fs.writeFileSync('src/index.ts',
-            index.replace(/MIZAR_VERSION = '[^']*'/, `MIZAR_VERSION = '${pkg.version}'`))
+            index.replace(/PLUGIN_VERSION = '[^']*'/, `PLUGIN_VERSION = '${pkg.version}'`))
           console.log(`plugin ${pkg.version} targets DSH ${next}`)
           JS
           # Every failure here is a finding rather than a crash: the decision
